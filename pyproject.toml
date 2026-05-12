@@ -1,0 +1,63 @@
+[tool.ruff]
+target-version = "py312"
+line-length    = 100
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "F",   # pyflakes
+    "W",   # pycodestyle warnings
+    "I",   # isort
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+]
+ignore = [
+    "E501",  # line too long (gerenciado pelo formatter)
+    "B008",  # funcoes como default arg (comum em FastAPI/CrewAI)
+    "UP007", # use X | Y para type unions (compatibilidade Python 3.9)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"aws/glue_*.py"     = ["F401", "E402"]  # imports no topo nem sempre possiveis em Glue
+"tests/*"           = ["F811"]          # redefinicao de fixtures e ok em testes
+"data/generate_data.py" = ["B006"]      # mutable defaults no gerador sao intencionais
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+
+[tool.pytest.ini_options]
+testpaths    = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = [
+    "-v",
+    "--tb=short",
+    "-p", "no:warnings",   # suprime warnings verbosos do PySpark/Java durante testes
+]
+# Spark precisa de tempo para iniciar no primeiro teste do modulo
+timeout = 300
+
+
+[tool.coverage.run]
+source = ["pipeline", "ml", "config"]
+omit   = [
+    "aws/*",          # Glue jobs nao tem testes unitarios locais
+    "databricks/*",   # requer conexao real
+    "crew/*",         # requer ANTHROPIC_API_KEY
+    "tests/*",
+    "data/*",
+]
+
+[tool.coverage.report]
+show_missing   = true
+skip_covered   = false
+fail_under     = 70
+exclude_lines  = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+    "raise NotImplementedError",
+    "\\.\\.\\.",
+]

@@ -1,0 +1,196 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "develop"]
+  pull_request:
+    branches: ["main"]
+
+# Cancela runs anteriores do mesmo PR para economizar minutos de CI
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PIPELINE_ENV: dev
+  PYTHONPATH: .
+  MLFLOW_TRACKING_URI: mlruns
+  # Java 17 requer --add-opens para Spark acessar modulos internos da JVM
+  _JAVA_OPTIONS: >-
+    --add-opens=java.base/java.lang=ALL-UNNAMED
+    --add-opens=java.base/java.lang.invoke=ALL-UNNAMED
+    --add-opens=java.base/java.lang.reflect=ALL-UNNAMED
+    --add-opens=java.base/java.io=ALL-UNNAMED
+    --add-opens=java.base/java.net=ALL-UNNAMED
+    --add-opens=java.base/java.nio=ALL-UNNAMED
+    --add-opens=java.base/java.util=ALL-UNNAMED
+    --add-opens=java.base/java.util.concurrent=ALL-UNNAMED
+    --add-opens=java.base/sun.nio.ch=ALL-UNNAMED
+    --add-opens=java.base/sun.nio.cs=ALL-UNNAMED
+
+jobs:
+  # ─── Job 1: Linting ──────────────────────────────────────────────────────────
+  lint:
+    name: Lint (ruff)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install ruff
+        run: pip install "ruff>=0.7.0"
+
+      - name: ruff check
+        run: ruff check . --output-format=github
+
+      - name: ruff format check
+        run: ruff format --check .
+
+  # ─── Job 2: Testes ───────────────────────────────────────────────────────────
+  test:
+    name: Test (Python ${{ matrix.python-version }} / Java 17)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: lint
+
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Java 17 obrigatorio para PySpark 4.x
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      # Cache do pip para instalar dependencias mais rapido nas proximas runs
+      - name: Cache pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ matrix.python-version }}-${{ hashFiles('requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-${{ matrix.python-version }}-
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Verify Java + PySpark
+        run: |
+          java -version
+          python -c "import pyspark; print('PySpark', pyspark.__version__)"
+
+      # ── Quality tests ──────────────────────────────────────────────────────
+      - name: Run tests — quality rules
+        run: |
+          pytest tests/test_quality.py \
+            -v --tb=short \
+            --cov=pipeline.quality \
+            --cov-report=xml:coverage-quality.xml \
+            -q
+        timeout-minutes: 10
+
+      # ── Feature tests ──────────────────────────────────────────────────────
+      - name: Run tests — feature engineering
+        run: |
+          pytest tests/test_features.py \
+            -v --tb=short \
+            --cov=pipeline.features \
+            --cov-report=xml:coverage-features.xml \
+            -q
+        timeout-minutes: 10
+
+      # ── Transform tests ────────────────────────────────────────────────────
+      - name: Run tests — gold transformations
+        run: |
+          pytest tests/test_transform.py \
+            -v --tb=short \
+            --cov=pipeline.transform \
+            --cov-report=xml:coverage-transform.xml \
+            -q
+        timeout-minutes: 10
+
+      # ── Coverage consolidado ────────────────────────────────────────────────
+      - name: Merge coverage reports
+        run: |
+          pip install coverage
+          coverage combine
+          coverage xml -o coverage.xml
+          coverage report --show-missing --fail-under=70
+        continue-on-error: true
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v4
+        with:
+          files: ./coverage.xml
+          flags: unittests
+          name: fintech-risk-pipeline
+          fail_ci_if_error: false
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+      # ── MLflow smoke test ──────────────────────────────────────────────────
+      - name: MLflow smoke test
+        run: |
+          python -c "
+          import mlflow
+          mlflow.set_tracking_uri('mlruns')
+          mlflow.set_experiment('ci-smoke-test')
+          with mlflow.start_run(run_name='ci-smoke'):
+              mlflow.log_param('test', 'ok')
+              mlflow.log_metric('smoke_check', 1.0)
+          print('MLflow smoke test: OK')
+          "
+
+      # ── Smoke test: gerador de dados ───────────────────────────────────────
+      - name: Data generator smoke test
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          python -c "
+          import sys, os
+          sys.path.insert(0, '.')
+          os.environ['PIPELINE_ENV'] = 'dev'
+          # Gera apenas 1000 registros para smoke test (nao 50K)
+          import data.generate_data as gd
+          gd.N_TRANSACTIONS = 1000
+          gd.N_CUSTOMERS    = 500
+          gd.N_MERCHANTS    = 100
+          gd.main()
+          print('Data generator smoke test: OK')
+          "
+        timeout-minutes: 3
+
+  # ─── Job 3: Build summary ─────────────────────────────────────────────────
+  summary:
+    name: Build Summary
+    runs-on: ubuntu-latest
+    needs: [lint, test]
+    if: always()
+
+    steps:
+      - name: Report
+        run: |
+          echo "## CI Summary" >> $GITHUB_STEP_SUMMARY
+          echo "| Job    | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|--------|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Lint   | ${{ needs.lint.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Test   | ${{ needs.test.result }} |" >> $GITHUB_STEP_SUMMARY

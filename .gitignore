@@ -1,0 +1,50 @@
+# ─── Credenciais (NUNCA versionar) ────────────────────────────────────────────
+.env.*
+
+# ─── Python ───────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+*.egg
+
+# ─── Dados (datasets nao versionados — so o codigo gerador) ──────────────────
+data/bronze/
+data/silver/
+data/gold/
+data/diamond/
+data/models/
+data/*.csv
+data/*.parquet
+data/*.json
+
+# ─── ML artifacts ─────────────────────────────────────────────────────────────
+mlruns/
+*.pkl
+*.joblib
+
+# ─── AWS SAM ──────────────────────────────────────────────────────────────────
+.aws-sam/
+samconfig.toml
+
+# ─── IDE ──────────────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ─── OS ───────────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+
+# ─── Logs ─────────────────────────────────────────────────────────────────────
+*.log
+logs/
+
+# ─── Pytest / Coverage ────────────────────────────────────────────────────────
+.pytest_cache/
+htmlcov/
+.coverage

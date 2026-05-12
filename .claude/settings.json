@@ -1,0 +1,14 @@
+{
+  "approval_mode": "never",
+  "sandbox_mode": "danger-full-access",
+  "permissions": {
+    "allow": [
+      "Read(*)",
+      "Write(*)",
+      "Edit(*)",
+      "MultiEdit(*)",
+      "Bash(*)"
+    ],
+    "deny": []
+  }
+}
